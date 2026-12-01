@@ -322,22 +322,61 @@
     }
   }
 
-  function handleManualSaveClick() {
-    const savedLocal = saveState(false);
-    UIAudio.save();
-    if (savedLocal) {
-      setUnsavedIndicator(false);
-      el.btnSaveLabel.textContent = 'Guardado ✓';
-      setTimeout(() => { el.btnSaveLabel.textContent = 'Guardar'; }, 1800);
-      showToast('Guardado en tu navegador. Para subirlo a GitHub Pages, descarga js/data.js.', {
-        actionLabel: 'Descargar data.js',
-        duration: 4800,
-        onAction: downloadUpdatedDataJs,
-      });
-    } else {
-      openDataModal();
+    async function handleManualSaveClick() {
+        saveState(false);
+
+        // Si Google Sheets no está configurado, funciona igual que antes
+        if (!window.PMG_CLOUD || !window.PMG_CLOUD.isConfigured()) {
+        UIAudio.save();
+        setUnsavedIndicator(false);
+        el.btnSaveLabel.textContent = 'Guardado ✓';
+        setTimeout(() => { el.btnSaveLabel.textContent = 'Guardar'; }, 1800);
+        showToast('Guardado en tu navegador. Para subirlo a GitHub Pages, descarga js/data.js.', {
+            actionLabel: 'Descargar data.js',
+            duration: 4800,
+            onAction: downloadUpdatedDataJs,
+        });
+        return;
+        }
+
+        // Pedir PIN solo si aún no está guardado en este navegador
+        let pin = window.PMG_CLOUD.getSavedPin();
+        if (!pin) {
+        pin = window.prompt('🔐 Ingresa tu PIN de administrador para guardar en la nube:');
+        if (!pin) return;
+        }
+
+        el.btnSaveLabel.textContent = 'Subiendo...';
+        el.btnSaveChanges.disabled = true;
+
+        try {
+        const resp = await window.PMG_CLOUD.saveCloudState(
+            { hubTitle: state.hubTitle, projects: state.projects },
+            pin
+        );
+
+        if (resp && resp.ok) {
+            window.PMG_CLOUD.setSavedPin(pin);
+            setUnsavedIndicator(false);
+            UIAudio.save();
+            el.btnSaveLabel.textContent = '☁️ Guardado';
+            setTimeout(() => { el.btnSaveLabel.textContent = 'Guardar'; }, 2200);
+            showToast('☁️ ¡Guardado en Google Sheets! Ya está actualizado para todos.');
+        } else {
+            if (resp && String(resp.error).toLowerCase().includes('pin')) {
+            window.PMG_CLOUD.clearSavedPin();
+            }
+            el.btnSaveLabel.textContent = 'Guardar';
+            showToast('❌ ' + (resp && resp.error ? resp.error : 'No se pudo guardar en la nube.'));
+        }
+        } catch (err) {
+        console.warn('Error guardando en la nube:', err);
+        el.btnSaveLabel.textContent = 'Guardar';
+        showToast('❌ Error de conexión con Google Sheets.');
+        } finally {
+        el.btnSaveChanges.disabled = false;
+        }
     }
-  }
 
   function exportJSON() {
     const payload = {
@@ -949,13 +988,34 @@
     });
   }
 
-  function init() {
-    loadState();
-    el.hubTitle.textContent = state.hubTitle;
-    updateSoundButtonUI();
-    bindEvents();
-    renderAll();
-  }
+    async function syncFromCloud() {
+        if (!window.PMG_CLOUD || !window.PMG_CLOUD.isConfigured()) return;
+        try {
+        const resp = await window.PMG_CLOUD.fetchCloudState();
+        if (resp && resp.ok && !resp.empty && Array.isArray(resp.projects) && resp.projects.length > 0) {
+            if (resp.hubTitle) {
+            state.hubTitle = resp.hubTitle;
+            el.hubTitle.textContent = state.hubTitle;
+            }
+            state.projects = resp.projects;
+            saveState(false);
+            setUnsavedIndicator(false);
+            renderAll();
+        }
+        } catch (err) {
+        console.warn('No se pudo sincronizar con la nube (usando copia local):', err);
+        }
+    }
+
+    function init() {
+        loadState();
+        el.hubTitle.textContent = state.hubTitle;
+        updateSoundButtonUI();
+        bindEvents();
+        renderAll();
+        syncFromCloud();
+    }
+
 
   window.addEventListener('DOMContentLoaded', init);
 })();
